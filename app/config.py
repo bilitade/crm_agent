@@ -55,8 +55,8 @@ class Settings(BaseSettings):
     CACHE_TTL_SECONDS: int = 3600
     
     # LangChain
-    LANGCHAIN_VERBOSE: bool = True
-    LANGCHAIN_MAX_ITERATIONS: int = 10
+    LANGCHAIN_VERBOSE: bool = False  # Disabled for clean output and speed
+    LANGCHAIN_MAX_ITERATIONS: int = 3  # Reduced for faster responses
     
     class Config:
         env_file = ".env"

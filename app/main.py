@@ -64,7 +64,7 @@ app.add_middleware(
 # Include routers
 app.include_router(customers.router, prefix="/api/v1")
 app.include_router(opportunities.router, prefix="/api/v1")
-app.include_router(ai_query.router, prefix="/api/v1")
+app.include_router(ai_query.router, prefix="/api/v1")  # AI Chat Assistant
 
 
 # ==================== Root Endpoints ====================
