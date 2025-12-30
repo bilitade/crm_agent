@@ -1,0 +1,57 @@
+version: "3.9"
+
+services:
+  crm-agent:
+    build: .
+    container_name: odoo-crm-ai-agent
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      # Database (connect to existing Odoo DB)
+      - DATABASE_URL=postgresql://odoo:oodoPW@host.docker.internal:5434/odooDB
+      
+      # API Configuration
+      - API_HOST=0.0.0.0
+      - API_PORT=8000
+      
+      # LLM Configuration
+      - LLM_PROVIDER=${LLM_PROVIDER:-openai}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4o-mini}
+      
+      # Application
+      - DEBUG=False
+      - LOG_LEVEL=INFO
+      
+    volumes:
+      - ./app:/app/app:ro  # Mount code as read-only for development
+      - ./logs:/app/logs    # Logs directory
+    
+    depends_on:
+      - db-wait
+    
+    networks:
+      - odoo-network
+
+  # Helper service to wait for database
+  db-wait:
+    image: postgres:16-alpine
+    container_name: odoo-db-wait
+    command: >
+      sh -c "until pg_isready -h host.docker.internal -p 5434 -U odoo; do
+        echo 'Waiting for database...';
+        sleep 2;
+      done;
+      echo 'Database is ready!'"
+    networks:
+      - odoo-network
+
+networks:
+  odoo-network:
+    external: false
+    name: odoo-crm-network
+
+# To use with existing Odoo setup, run:
+# docker-compose up -d
+

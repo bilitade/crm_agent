@@ -1,0 +1,333 @@
+"""
+CRM Service for structured data extraction and analysis
+"""
+from sqlalchemy.orm import Session
+from sqlalchemy import func, and_, or_, case, desc
+from typing import List, Optional, Dict, Any
+from decimal import Decimal
+from datetime import datetime, timedelta
+import structlog
+
+from app.models.odoo_models import ResPartner, CRMLead, CRMStage, CRMTeam, ResUsers
+from app.models.schemas import (
+    PartnerDetail, PartnerSummary, OpportunityDetail, 
+    OpportunitySummary, CRMStats
+)
+
+logger = structlog.get_logger()
+
+
+class CRMService:
+    """Service for CRM data operations"""
+    
+    def __init__(self, db: Session):
+        self.db = db
+    
+    # ==================== Customer/Partner Methods ====================
+    
+    def get_customer(self, partner_id: int) -> Optional[PartnerDetail]:
+        """Get detailed customer information"""
+        try:
+            partner = self.db.query(ResPartner).filter(
+                ResPartner.id == partner_id
+            ).first()
+            
+            if not partner:
+                return None
+            
+            return PartnerDetail.model_validate(partner)
+            
+        except Exception as e:
+            logger.error("Failed to get customer", partner_id=partner_id, error=str(e))
+            raise
+    
+    def list_customers(
+        self, 
+        skip: int = 0, 
+        limit: int = 100,
+        active_only: bool = True,
+        search: Optional[str] = None
+    ) -> List[PartnerDetail]:
+        """List customers with optional filtering"""
+        try:
+            query = self.db.query(ResPartner)
+            
+            # Filter active
+            if active_only:
+                query = query.filter(ResPartner.active == True)
+            
+            # Filter customers (customer_rank > 0)
+            query = query.filter(ResPartner.customer_rank > 0)
+            
+            # Search by name or email
+            if search:
+                query = query.filter(
+                    or_(
+                        ResPartner.name.ilike(f"%{search}%"),
+                        ResPartner.email.ilike(f"%{search}%")
+                    )
+                )
+            
+            partners = query.offset(skip).limit(limit).all()
+            
+            return [PartnerDetail.model_validate(p) for p in partners]
+            
+        except Exception as e:
+            logger.error("Failed to list customers", error=str(e))
+            raise
+    
+    def get_customer_summary(self, partner_id: int) -> Optional[PartnerSummary]:
+        """Get comprehensive customer summary with opportunity statistics"""
+        try:
+            partner = self.db.query(ResPartner).filter(
+                ResPartner.id == partner_id
+            ).first()
+            
+            if not partner:
+                return None
+            
+            # Get opportunity statistics
+            opportunities = self.db.query(CRMLead).filter(
+                CRMLead.partner_id == partner_id,
+                CRMLead.type == 'opportunity'
+            ).all()
+            
+            total_opps = len(opportunities)
+            open_opps = len([o for o in opportunities if o.active and not self._is_won_or_lost(o)])
+            won_opps = len([o for o in opportunities if self._is_won(o)])
+            lost_opps = len([o for o in opportunities if self._is_lost(o)])
+            
+            # Calculate revenue
+            total_expected = sum(o.expected_revenue or 0 for o in opportunities)
+            total_won = sum(o.expected_revenue or 0 for o in opportunities if self._is_won(o))
+            avg_deal = total_won / won_opps if won_opps > 0 else 0
+            
+            # Get timeline
+            first_contact = min([o.create_date for o in opportunities]) if opportunities else None
+            last_activity = max([o.write_date for o in opportunities]) if opportunities else None
+            
+            return PartnerSummary(
+                partner_id=partner.id,
+                partner_name=partner.name,
+                email=partner.email,
+                phone=partner.phone,
+                total_opportunities=total_opps,
+                open_opportunities=open_opps,
+                won_opportunities=won_opps,
+                lost_opportunities=lost_opps,
+                total_expected_revenue=Decimal(str(total_expected)),
+                total_won_revenue=Decimal(str(total_won)),
+                average_deal_size=Decimal(str(avg_deal)),
+                first_contact_date=first_contact,
+                last_activity_date=last_activity,
+                is_active=partner.active
+            )
+            
+        except Exception as e:
+            logger.error("Failed to get customer summary", partner_id=partner_id, error=str(e))
+            raise
+    
+    # ==================== Opportunity Methods ====================
+    
+    def get_opportunity(self, opportunity_id: int) -> Optional[OpportunityDetail]:
+        """Get detailed opportunity information"""
+        try:
+            opp = self.db.query(CRMLead).filter(
+                CRMLead.id == opportunity_id
+            ).first()
+            
+            if not opp:
+                return None
+            
+            # Get related data
+            stage_name = None
+            if opp.stage_id:
+                stage = self.db.query(CRMStage).filter(CRMStage.id == opp.stage_id).first()
+                if stage and stage.name:
+                    stage_name = self._extract_name(stage.name)
+            
+            salesperson = None
+            if opp.user_id:
+                user = self.db.query(ResUsers).filter(ResUsers.id == opp.user_id).first()
+                if user and user.partner_id:
+                    partner = self.db.query(ResPartner).filter(ResPartner.id == user.partner_id).first()
+                    if partner:
+                        salesperson = partner.name
+            
+            team_name = None
+            if opp.team_id:
+                team = self.db.query(CRMTeam).filter(CRMTeam.id == opp.team_id).first()
+                if team and team.name:
+                    team_name = self._extract_name(team.name)
+            
+            partner_name = None
+            if opp.partner_id:
+                partner = self.db.query(ResPartner).filter(ResPartner.id == opp.partner_id).first()
+                if partner:
+                    partner_name = partner.name
+            
+            return OpportunityDetail(
+                id=opp.id,
+                name=opp.name,
+                type=opp.type,
+                active=opp.active,
+                partner_id=opp.partner_id,
+                partner_name=partner_name,
+                salesperson=salesperson,
+                team_name=team_name,
+                contact_name=opp.contact_name,
+                email_from=opp.email_from,
+                phone=opp.phone,
+                mobile=opp.mobile,
+                stage_name=stage_name,
+                priority=opp.priority,
+                expected_revenue=opp.expected_revenue,
+                probability=opp.probability,
+                prorated_revenue=opp.prorated_revenue,
+                recurring_revenue=opp.recurring_revenue,
+                date_deadline=opp.date_deadline,
+                date_open=opp.date_open,
+                date_closed=opp.date_closed,
+                date_last_stage_update=opp.date_last_stage_update,
+                create_date=opp.create_date,
+                write_date=opp.write_date,
+                description=opp.description
+            )
+            
+        except Exception as e:
+            logger.error("Failed to get opportunity", opportunity_id=opportunity_id, error=str(e))
+            raise
+    
+    def list_opportunities(
+        self,
+        partner_id: Optional[int] = None,
+        active_only: bool = True,
+        skip: int = 0,
+        limit: int = 100
+    ) -> List[OpportunityDetail]:
+        """List opportunities with optional filtering"""
+        try:
+            query = self.db.query(CRMLead).filter(CRMLead.type == 'opportunity')
+            
+            if partner_id:
+                query = query.filter(CRMLead.partner_id == partner_id)
+            
+            if active_only:
+                query = query.filter(CRMLead.active == True)
+            
+            opportunities = query.order_by(desc(CRMLead.write_date)).offset(skip).limit(limit).all()
+            
+            return [self.get_opportunity(opp.id) for opp in opportunities]
+            
+        except Exception as e:
+            logger.error("Failed to list opportunities", error=str(e))
+            raise
+    
+    def get_opportunity_summary(self, partner_id: Optional[int] = None) -> OpportunitySummary:
+        """Get aggregated opportunity statistics"""
+        try:
+            query = self.db.query(CRMLead).filter(CRMLead.type == 'opportunity')
+            
+            if partner_id:
+                query = query.filter(CRMLead.partner_id == partner_id)
+            
+            opportunities = query.all()
+            
+            total_count = len(opportunities)
+            open_count = len([o for o in opportunities if o.active and not self._is_won_or_lost(o)])
+            won_count = len([o for o in opportunities if self._is_won(o)])
+            lost_count = len([o for o in opportunities if self._is_lost(o)])
+            
+            total_expected = sum(o.expected_revenue or 0 for o in opportunities)
+            total_won = sum(o.expected_revenue or 0 for o in opportunities if self._is_won(o))
+            
+            win_rate = (won_count / (won_count + lost_count) * 100) if (won_count + lost_count) > 0 else 0
+            avg_deal = total_won / won_count if won_count > 0 else 0
+            
+            # Calculate average sales cycle
+            avg_cycle = self._calculate_avg_sales_cycle(opportunities)
+            
+            return OpportunitySummary(
+                total_count=total_count,
+                open_count=open_count,
+                won_count=won_count,
+                lost_count=lost_count,
+                total_expected_revenue=Decimal(str(total_expected)),
+                total_won_revenue=Decimal(str(total_won)),
+                win_rate=round(win_rate, 2),
+                average_deal_size=Decimal(str(avg_deal)),
+                average_sales_cycle_days=avg_cycle
+            )
+            
+        except Exception as e:
+            logger.error("Failed to get opportunity summary", error=str(e))
+            raise
+    
+    # ==================== Statistics Methods ====================
+    
+    def get_crm_stats(self) -> CRMStats:
+        """Get overall CRM statistics"""
+        try:
+            # Customer stats
+            total_customers = self.db.query(ResPartner).filter(
+                ResPartner.customer_rank > 0
+            ).count()
+            
+            active_customers = self.db.query(ResPartner).filter(
+                ResPartner.customer_rank > 0,
+                ResPartner.active == True
+            ).count()
+            
+            # Opportunity stats
+            opp_summary = self.get_opportunity_summary()
+            
+            return CRMStats(
+                total_customers=total_customers,
+                active_customers=active_customers,
+                total_opportunities=opp_summary.total_count,
+                open_opportunities=opp_summary.open_count,
+                total_pipeline_value=opp_summary.total_expected_revenue,
+                average_deal_size=opp_summary.average_deal_size,
+                win_rate=opp_summary.win_rate,
+                average_sales_cycle_days=opp_summary.average_sales_cycle_days
+            )
+            
+        except Exception as e:
+            logger.error("Failed to get CRM stats", error=str(e))
+            raise
+    
+    # ==================== Helper Methods ====================
+    
+    def _is_won(self, opportunity: CRMLead) -> bool:
+        """Check if opportunity is won"""
+        if not opportunity.stage_id:
+            return False
+        
+        stage = self.db.query(CRMStage).filter(CRMStage.id == opportunity.stage_id).first()
+        return stage.is_won if stage else False
+    
+    def _is_lost(self, opportunity: CRMLead) -> bool:
+        """Check if opportunity is lost"""
+        return opportunity.lost_reason_id is not None and opportunity.active == False
+    
+    def _is_won_or_lost(self, opportunity: CRMLead) -> bool:
+        """Check if opportunity is won or lost"""
+        return self._is_won(opportunity) or self._is_lost(opportunity)
+    
+    def _calculate_avg_sales_cycle(self, opportunities: List[CRMLead]) -> Optional[float]:
+        """Calculate average sales cycle in days for won opportunities"""
+        cycles = []
+        
+        for opp in opportunities:
+            if self._is_won(opp) and opp.create_date and opp.date_closed:
+                delta = opp.date_closed - opp.create_date
+                cycles.append(delta.days)
+        
+        return sum(cycles) / len(cycles) if cycles else None
+    
+    def _extract_name(self, name_field) -> Optional[str]:
+        """Extract name from JSON field or return string"""
+        if isinstance(name_field, dict):
+            return name_field.get('en_US') or name_field.get(list(name_field.keys())[0])
+        return str(name_field) if name_field else None
+
