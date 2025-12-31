@@ -22,6 +22,10 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
         self.api_key_header = APIKeyHeader(name=self.settings.API_KEY_HEADER_NAME, auto_error=False)
 
     async def dispatch(self, request: Request, call_next):
+        # Allow OPTIONS requests (CORS preflight) without authentication
+        if request.method == "OPTIONS":
+            return await call_next(request)
+        
         # Skip authentication for excluded paths
         if any(request.url.path.startswith(path) for path in self.exclude_paths):
             return await call_next(request)

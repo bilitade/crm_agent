@@ -8,7 +8,7 @@ from decimal import Decimal
 from datetime import datetime, timedelta
 import structlog
 
-from app.models.odoo_models import ResPartner, CRMLead, CRMStage, CRMTeam, ResUsers
+from app.models.odoo_models import ResPartner, CRMLead, CRMStage, CRMTeam, ResUsers, MailMessage
 from app.models.schemas import (
     PartnerDetail, PartnerDetailTAS, PartnerSummary, OpportunityDetail,
     OpportunitySummary, CRMStats
@@ -99,7 +99,7 @@ class CRMService:
         active_only: bool = True,
         search: Optional[str] = None
     ) -> List[PartnerDetailTAS]:
-        """List customers with TAS custom fields and enhanced search"""
+        """List customers with TAS custom fields and enhanced fuzzy search"""
         try:
             query = self.db.query(ResPartner)
 
@@ -110,25 +110,117 @@ class CRMService:
             # Filter customers (customer_rank > 0)
             query = query.filter(ResPartner.customer_rank > 0)
 
-            # Enhanced search across TAS fields
+            # Enhanced fuzzy search across TAS fields with intelligent matching
             if search:
-                search_filters = [
-                    ResPartner.name.ilike(f"%{search}%"),
-                    ResPartner.email.ilike(f"%{search}%"),
-                    ResPartner.business_trading_name.ilike(f"%{search}%"),
-                    ResPartner.employer_name.ilike(f"%{search}%"),
-                    ResPartner.sector_of_business.ilike(f"%{search}%"),
-                    ResPartner.industry_category.ilike(f"%{search}%"),
-                    ResPartner.decision_maker_name.ilike(f"%{search}%")
+                # Clean and normalize the search query
+                # Remove extra spaces, normalize case
+                search_clean = ' '.join(search.strip().split())
+                
+                # Split search into individual words for multi-word matching
+                search_words = search_clean.split()
+                
+                # Build comprehensive search filters with fuzzy matching
+                search_filters = []
+                
+                # Strategy 1: Full phrase matching (highest priority)
+                # Match the complete search phrase in key fields
+                full_phrase_filters = [
+                    ResPartner.name.ilike(f"%{search_clean}%"),
+                    ResPartner.business_trading_name.ilike(f"%{search_clean}%"),
+                    ResPartner.employer_name.ilike(f"%{search_clean}%"),
+                    ResPartner.company_name.ilike(f"%{search_clean}%"),
+                    ResPartner.commercial_company_name.ilike(f"%{search_clean}%"),
                 ]
+                
+                # Strategy 2: Individual word matching (for multi-word searches)
+                # If user searches "NARDOS COFFEE", match records containing both "NARDOS" AND "COFFEE"
+                if len(search_words) > 1:
+                    # For each word, create OR conditions across all searchable fields
+                    for word in search_words:
+                        if len(word) >= 2:  # Skip very short words
+                            word_filters = [
+                                ResPartner.name.ilike(f"%{word}%"),
+                                ResPartner.business_trading_name.ilike(f"%{word}%"),
+                                ResPartner.employer_name.ilike(f"%{word}%"),
+                                ResPartner.company_name.ilike(f"%{word}%"),
+                                ResPartner.commercial_company_name.ilike(f"%{word}%"),
+                                ResPartner.sector_of_business.ilike(f"%{word}%"),
+                                ResPartner.industry_category.ilike(f"%{word}%"),
+                                ResPartner.business_type_niche.ilike(f"%{word}%"),
+                                ResPartner.products_services.ilike(f"%{word}%"),
+                            ]
+                            full_phrase_filters.append(or_(*word_filters))
+                
+                search_filters.extend(full_phrase_filters)
+                
+                # Strategy 3: Contact information search
+                search_filters.extend([
+                    ResPartner.email.ilike(f"%{search_clean}%"),
+                    ResPartner.phone.ilike(f"%{search_clean}%"),
+                    ResPartner.mobile.ilike(f"%{search_clean}%"),
+                    ResPartner.mobile_number_primary.ilike(f"%{search_clean}%"),
+                    ResPartner.ref.ilike(f"%{search_clean}%"),  # Internal reference
+                ])
+                
+                # Strategy 4: Business operations and details
+                search_filters.extend([
+                    ResPartner.sector_of_business.ilike(f"%{search_clean}%"),
+                    ResPartner.industry_category.ilike(f"%{search_clean}%"),
+                    ResPartner.business_type_niche.ilike(f"%{search_clean}%"),
+                    ResPartner.products_services.ilike(f"%{search_clean}%"),
+                    ResPartner.main_customer_base.ilike(f"%{search_clean}%"),
+                ])
+                
+                # Strategy 5: Decision maker and contacts
+                search_filters.extend([
+                    ResPartner.decision_maker_name.ilike(f"%{search_clean}%"),
+                    ResPartner.decision_maker_role.ilike(f"%{search_clean}%"),
+                    ResPartner.occupation_job_title.ilike(f"%{search_clean}%"),
+                ])
+                
+                # Strategy 6: Location information
+                search_filters.extend([
+                    ResPartner.street.ilike(f"%{search_clean}%"),
+                    ResPartner.city.ilike(f"%{search_clean}%"),
+                    ResPartner.district_region.ilike(f"%{search_clean}%"),
+                    ResPartner.home_address.ilike(f"%{search_clean}%"),
+                    ResPartner.business_address_location.ilike(f"%{search_clean}%"),
+                ])
+                
+                # Combine all filters with OR
                 query = query.filter(or_(*search_filters))
+                
+                # Order results by relevance (prioritize exact matches and name matches)
+                query = query.order_by(
+                    case(
+                        # Exact match on name (highest priority)
+                        (func.lower(ResPartner.name) == search_clean.lower(), 1),
+                        (func.lower(ResPartner.business_trading_name) == search_clean.lower(), 1),
+                        # Starts with search
+                        (ResPartner.name.ilike(f"{search_clean}%"), 2),
+                        (ResPartner.business_trading_name.ilike(f"{search_clean}%"), 2),
+                        # Contains search in name
+                        (ResPartner.name.ilike(f"%{search_clean}%"), 3),
+                        (ResPartner.business_trading_name.ilike(f"%{search_clean}%"), 3),
+                        # Contains in other business fields
+                        (ResPartner.company_name.ilike(f"%{search_clean}%"), 4),
+                        (ResPartner.sector_of_business.ilike(f"%{search_clean}%"), 5),
+                        else_=6
+                    ),
+                    # Secondary sort by name for consistency
+                    ResPartner.name
+                )
+
+            else:
+                # No search - just order by name
+                query = query.order_by(ResPartner.name)
 
             partners = query.offset(skip).limit(limit).all()
 
             return [PartnerDetailTAS.model_validate(p) for p in partners]
 
         except Exception as e:
-            logger.error("Failed to list customers TAS", error=str(e))
+            logger.error("Failed to list customers TAS", error=str(e), search=search)
             raise
     
     def get_customer_summary(self, partner_id: int) -> Optional[PartnerSummary]:
@@ -417,6 +509,58 @@ class CRMService:
         except Exception as e:
             logger.error("Failed to get CRM stats", error=str(e))
             raise
+    
+    def get_opportunity_messages(self, opportunity_id: int, limit: int = 10) -> List[Dict[str, Any]]:
+        """Get messages/notes for an opportunity including log notes"""
+        try:
+            messages = self.db.query(MailMessage).filter(
+                MailMessage.model == 'crm.lead',
+                MailMessage.res_id == opportunity_id,
+                MailMessage.message_type.in_(['comment', 'email', 'notification'])  # Include all communication types
+            ).order_by(desc(MailMessage.date)).limit(limit).all()
+            
+            result = []
+            for msg in messages:
+                # Get author name
+                author_name = None
+                if msg.author_id:
+                    author = self.db.query(ResPartner).filter(ResPartner.id == msg.author_id).first()
+                    if author:
+                        author_name = author.name
+                
+                # Clean HTML body to text (basic cleaning)
+                import re
+                body_text = msg.body or ""
+                body_text = re.sub('<[^<]+?>', '', body_text)  # Remove HTML tags
+                body_text = body_text.strip()
+                
+                # Include subject if available
+                subject = msg.subject or ""
+                full_message = f"{subject}: {body_text}" if subject and body_text else body_text or subject
+                
+                # Determine message type label
+                type_label = msg.message_type
+                if msg.message_type == 'notification':
+                    type_label = "Log Note"
+                elif msg.message_type == 'comment':
+                    type_label = "Comment"
+                elif msg.message_type == 'email':
+                    type_label = "Email"
+                
+                if full_message.strip():  # Only include messages with content
+                    result.append({
+                        "id": msg.id,
+                        "author": author_name or msg.email_from or "System",
+                        "date": msg.date.isoformat() if msg.date else None,
+                        "message": full_message[:500],  # Limit message length
+                        "type": type_label
+                    })
+            
+            return result
+            
+        except Exception as e:
+            logger.error("Failed to get opportunity messages", opportunity_id=opportunity_id, error=str(e))
+            return []
     
     # ==================== Helper Methods ====================
     

@@ -361,3 +361,32 @@ class ResCountryState(Base):
     code = Column(String)
     country_id = Column(Integer, ForeignKey("res_country.id"))
 
+
+class MailMessage(Base):
+    """Odoo mail.message table - Messages/Notes/Chatter"""
+    __tablename__ = "mail_message"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    subject = Column(String)
+    body = Column(Text)  # HTML content
+    
+    # Linking
+    model = Column(String, index=True)  # e.g., 'crm.lead'
+    res_id = Column(Integer, index=True)  # Record ID
+    
+    # Message type
+    message_type = Column(String)  # 'comment', 'notification', 'email'
+    subtype_id = Column(Integer)  # mail.message.subtype
+    
+    # Author
+    author_id = Column(Integer, ForeignKey("res_partner.id"))
+    
+    # Email info
+    email_from = Column(String)
+    reply_to = Column(String)
+    
+    # Metadata
+    date = Column(DateTime)
+    create_date = Column(DateTime)
+    write_date = Column(DateTime)
+

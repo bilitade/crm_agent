@@ -70,42 +70,95 @@ class AgentTools:
     @_execute_with_db
     def search_contacts(service: CRMService, search_query: str = "") -> str:
         """
-        Search for contacts/customers using SQL query.
-        Returns basic contact list in JSON format.
+        Search for contacts/customers using SQL query with intelligent fuzzy matching.
+        Searches across multiple fields: name, business name, email, employer, sector, industry, etc.
+        Returns enhanced contact list in JSON format.
         
         Args:
-            search_query: Optional search term (name or email)
+            search_query: Optional search term (partial matches supported, handles typos)
             
         Returns:
-            JSON array of contacts with basic fields
+            JSON array of contacts with TAS fields
         """
-        logger.info("🔍 Tool: search_contacts", query=search_query)
+        logger.info("🔍 Tool: search_contacts (TAS enhanced)", query=search_query)
         
-        # Execute SQL query through service (returns Pydantic models)
-        contacts = service.list_customers(
+        # Clean and normalize the search query
+        cleaned_query = search_query.strip() if search_query else ""
+        
+        # Use TAS-enhanced search for better fuzzy matching across more fields
+        contacts = service.list_customers_tas(
             skip=0,
-            limit=50,
+            limit=100,  # Increased limit for better results
             active_only=True,
-            search=search_query if search_query else None
+            search=cleaned_query if cleaned_query else None
         )
         
+        if not contacts and cleaned_query:
+            # Strategy 1: Try removing special characters and punctuation
+            import re
+            clean_query = re.sub(r'[^\w\s]', ' ', cleaned_query)
+            clean_query = ' '.join(clean_query.split())  # Remove extra spaces
+            
+            if clean_query != cleaned_query:
+                logger.info("🔄 Retrying search with cleaned query", original=cleaned_query, cleaned=clean_query)
+                contacts = service.list_customers_tas(
+                    skip=0,
+                    limit=100,
+                    active_only=True,
+                    search=clean_query
+                )
+            
+            # Strategy 2: If still no results, try with just the first significant word (length > 3)
+            if not contacts:
+                words = clean_query.split()
+                for word in words:
+                    if len(word) > 3:  # Skip short words
+                        logger.info("🔄 Retrying search with single word", word=word)
+                        contacts = service.list_customers_tas(
+                            skip=0,
+                            limit=100,
+                            active_only=True,
+                            search=word
+                        )
+                        if contacts:
+                            break
+        
         if not contacts:
-            return json.dumps({"message": "No contacts found", "data": []})
+            return json.dumps({
+                "message": f"No customers found matching '{search_query}'. The search looked across names, business names, sectors, and industries.",
+                "suggestion": "Try:\n- Using a shorter or simpler search term\n- Searching by sector/industry instead\n- Checking for typos in the business name",
+                "data": []
+            })
         
         # Convert Pydantic models to JSON
         result = []
-        for contact in contacts[:20]:  # Limit to 20 for token efficiency
-            result.append({
-                "id": contact.id,
+        for contact in contacts[:25]:  # Show top 25 results
+            contact_data = {
+                "partner_id": str(contact.id),
                 "name": contact.name,
                 "email": contact.email,
                 "phone": contact.phone,
+                "mobile": contact.mobile,
                 "city": contact.city,
                 "is_company": contact.is_company
-            })
+            }
+            
+            # Add business information if available
+            if contact.business_trading_name:
+                contact_data["business_name"] = contact.business_trading_name
+            if contact.sector_of_business:
+                contact_data["sector"] = contact.sector_of_business
+            if contact.industry_category:
+                contact_data["industry"] = contact.industry_category
+            if contact.employer_name:
+                contact_data["employer"] = contact.employer_name
+            
+            result.append(contact_data)
         
         return json.dumps({
-            "message": f"Found {len(result)} contacts",
+            "message": f"Found {len(contacts)} customer(s) matching '{search_query}'",
+            "total_found": len(contacts),
+            "showing": len(result),
             "data": result
         }, indent=2)
     
@@ -376,7 +429,7 @@ class AgentTools:
         # Convert Pydantic models to JSON
         result = []
         for opp in opportunities[:20]:
-            result.append({
+            opp_data = {
                 "id": opp.id,
                 "name": opp.name,
                 "partner_name": opp.partner_name,
@@ -385,7 +438,16 @@ class AgentTools:
                 "probability": float(opp.probability) if opp.probability else 0,
                 "salesperson": opp.salesperson,
                 "team": opp.team_name
-            })
+            }
+            
+            # Include messages/notes/logs when showing opportunities for a specific customer
+            if pid:
+                messages = service.get_opportunity_messages(opp.id, limit=10)
+                if messages:
+                    opp_data["messages"] = messages
+                    opp_data["message_count"] = len(messages)
+            
+            result.append(opp_data)
         
         return json.dumps({
             "message": f"Found {len(result)} opportunities",
@@ -454,6 +516,19 @@ class AgentTools:
             },
             "description": opp.description
         }
+        
+        # ALWAYS include messages, notes, and logs for detailed view
+        messages = service.get_opportunity_messages(oid, limit=50)
+        if messages:
+            result["communication_history"] = {
+                "total_messages": len(messages),
+                "messages": messages
+            }
+        else:
+            result["communication_history"] = {
+                "total_messages": 0,
+                "messages": []
+            }
         
         return json.dumps(result, indent=2)
     
@@ -559,68 +634,168 @@ def create_agent_tools() -> List:
         StructuredTool.from_function(
             func=AgentTools.search_contacts,
             name="search_contacts",
-            description="""Search for contacts/customers by name or email. Returns basic list with IDs. 
-Use this FIRST when user asks about customers or mentions a customer name.
-Leave search_query empty to list all customers.""",
+            description="""🔍 INTELLIGENT CUSTOMER SEARCH - Use this tool for ANY customer-related questions.
+
+This tool searches across ALL customer fields with smart fuzzy matching:
+✓ Business/Company names (e.g., "NARDOS COFFEE", "Ethiopian Airlines")  
+✓ Personal names (e.g., "John Smith")
+✓ Business sectors/industries (e.g., "Coffee Export", "Manufacturing")
+✓ Employer names and business partners
+✓ Email, phone, location (city, region)
+✓ Products/services, decision makers
+
+SMART FEATURES:
+- Handles partial matches: "NARDOS" will find "NARDOS COFFEE EXPORT"
+- Multi-word search: "COFFEE EXPORT" finds businesses with both words
+- Typo-tolerant: Removes special characters, tries word variations
+- Case-insensitive: "nardos" = "NARDOS" = "Nardos"
+
+USAGE EXAMPLES:
+✓ "NARDOS COFFEE EXPORT" → Finds the coffee export business
+✓ "coffee" → Finds all coffee-related businesses
+✓ "export" → Finds all export businesses
+✓ Leave empty → Lists all active customers
+
+ALWAYS use this tool FIRST when user asks about customers/companies/contacts.
+Returns partner_id which you need for other tools.""",
             args_schema=SearchContactsInput
         ),
         
         Tool(
             name="get_contact_profile",
             func=lambda partner_id: AgentTools.get_contact_profile(partner_id=partner_id),
-            description="""Get complete profile of a specific contact including personal info, business details, 
-banking relationships, and intelligence. Use AFTER search_contacts to get detailed information.
-Args: partner_id (required string) - the partner ID from search results (e.g., '123')"""
+            description="""📋 GET COMPLETE CUSTOMER PROFILE - Use this for detailed customer information.
+
+Returns comprehensive profile including:
+✓ Basic info (name, email, phone, location)
+✓ Personal profile (age, gender, education, marital status)
+✓ Employment (occupation, employer, income range)
+✓ Business details (business name, sector, industry, turnover, employees)
+✓ Banking relationship (current bank, satisfaction, digital usage)
+✓ Intelligence (competitive advantages, challenges, opportunities)
+
+Use this AFTER search_contacts to get the complete TAS profile.
+Required: partner_id from search results."""
         ),
         
         Tool(
             name="get_customer_summary",
             func=lambda partner_id: AgentTools.get_customer_summary(partner_id=partner_id),
-            description="""Get comprehensive customer summary with opportunity statistics and timeline.
-Args: partner_id (required string) - the partner ID (e.g., '123')"""
+            description="""📊 GET CUSTOMER SUMMARY WITH OPPORTUNITY STATS - Use for sales team insights.
+
+Returns comprehensive summary with:
+✓ Basic contact info
+✓ Total opportunities (open, won, lost)
+✓ Revenue metrics (expected, won, average deal size)
+✓ Timeline (first contact, last activity)
+✓ Customer status
+
+Perfect for sales team to quickly understand customer relationship.
+Required: partner_id from search results."""
         ),
         
         # Opportunity Tools - Using StructuredTool for optional params
         StructuredTool.from_function(
             func=AgentTools.list_opportunities,
             name="list_opportunities",
-            description="""List ACTIVE sales opportunities. Can filter by customer ID. 
-Use when user asks about deals, opportunities, or pipeline.
-Shows only active opportunities matching what's visible in the CRM UI. Leave partner_id empty to list all active opportunities.""",
+            description="""💼 LIST OPPORTUNITIES - Use for customer's deals and pipeline.
+
+Lists ACTIVE sales opportunities with filtering:
+✓ Shows opportunity name, stage, revenue, probability
+✓ Includes salesperson and team information
+✓ When filtered by customer: includes ALL communication (notes, logs, emails)
+✓ Shows message count and recent communications
+
+IMPORTANT: When partner_id is provided, this includes complete communication history!
+Leave partner_id empty to list all active opportunities (without messages).
+
+Perfect for: "Show me opportunities for customer X" or "What deals does company Y have?"
+Args: partner_id (optional) - customer ID to filter by.""",
             args_schema=ListOpportunitiesInput
         ),
         
         StructuredTool.from_function(
             func=AgentTools.list_opportunities_by_stage,
             name="list_opportunities_by_stage",
-            description="""List opportunities filtered by STAGE name (e.g., 'Qualified', 'New', 'Won', 'Proposition', 'Contract').
-Use when user asks for opportunities in a specific stage or pipeline phase.
-Common stages: New, Qualified, Proposition, Contract, Won. Can also filter by customer ID.""",
+            description="""🎯 LIST OPPORTUNITIES BY PIPELINE STAGE - Use for stage-specific queries.
+
+Filter opportunities by CRM pipeline stage:
+✓ Common stages: "New", "Qualified", "Proposition", "Contract", "Won"
+✓ Shows all opportunity details (revenue, probability, team)
+✓ Can filter by customer too (stage + customer)
+
+Use when user asks about:
+- "Show me all qualified leads"
+- "What's in the proposition stage?"
+- "Which deals are in contract?"
+- "Show me won opportunities"
+
+Args: 
+- stage_name (required) - e.g., "Qualified", "New", "Won"
+- partner_id (optional) - customer ID to filter.""",
             args_schema=ListOpportunitiesByStageInput
         ),
         
         StructuredTool.from_function(
             func=AgentTools.list_lost_opportunities,
             name="list_lost_opportunities",
-            description="""List LOST sales opportunities. Can filter by customer ID.
-Use when user asks about lost deals, failed opportunities, or closed-lost.
-Shows opportunities that were marked as lost. Leave partner_id empty to list all lost opportunities.""",
+            description="""❌ LIST LOST OPPORTUNITIES - Use for closed-lost deals analysis.
+
+Shows opportunities marked as LOST:
+✓ Opportunity details (name, stage, revenue)
+✓ Salesperson and team
+✓ Date closed information
+✓ Can filter by customer
+
+Use when user asks about:
+- "Show me lost deals"
+- "What opportunities did we lose?"
+- "Failed deals for customer X"
+- "Closed-lost opportunities"
+
+Args: partner_id (optional) - customer ID to filter.""",
             args_schema=ListLostOpportunitiesInput
         ),
         
         Tool(
             name="get_opportunity_detail",
             func=lambda opportunity_id: AgentTools.get_opportunity_detail(opportunity_id=opportunity_id),
-            description="""Get detailed information about a specific opportunity including customer, 
-sales team, financial details, and timeline.
-Args: opportunity_id (required string) - the opportunity ID (e.g., '456')"""
+            description="""📝 GET COMPLETE OPPORTUNITY DETAILS - Use for comprehensive opportunity information.
+
+Returns detailed opportunity information including:
+✓ Customer details (name, contact info)
+✓ Sales info (salesperson, team, stage, priority)
+✓ Financial details (expected revenue, probability, recurring revenue)
+✓ Timeline (deadline, opened, closed, stage updates)
+✓ Description and notes
+✓ **COMPLETE COMMUNICATION HISTORY** (all messages, notes, logs from salesperson)
+
+CRITICAL: This includes ALL internal notes and communication logs!
+Perfect for sales team to see complete opportunity history.
+Required: opportunity_id from opportunity lists."""
         ),
         
         StructuredTool.from_function(
             func=AgentTools.get_opportunity_summary,
             name="get_opportunity_summary",
-            description="""Get aggregated opportunity statistics for ACTIVE opportunities including win rate, revenue, and pipeline summary.
-Shows only active opportunities matching what's visible in the CRM UI. Leave partner_id empty for overall CRM pipeline summary.""",
+            description="""📈 GET OPPORTUNITY SUMMARY & PIPELINE STATS - Use for pipeline analytics.
+
+Returns aggregated statistics for ACTIVE opportunities:
+✓ Opportunity counts (total, open, won, lost)
+✓ Revenue metrics (expected, won, average deal size)
+✓ Performance metrics (win rate, sales cycle days)
+
+Two modes:
+1. Overall pipeline (partner_id empty) - All opportunities in CRM
+2. Customer-specific (partner_id provided) - Just that customer's pipeline
+
+Use when user asks:
+- "What's our pipeline looking like?"
+- "Show me opportunity summary for customer X"
+- "What's the win rate?"
+- "Average deal size?"
+
+Args: partner_id (optional) - customer ID for customer-specific stats.""",
             args_schema=OpportunitySummaryInput
         ),
         
@@ -628,8 +803,24 @@ Shows only active opportunities matching what's visible in the CRM UI. Leave par
         Tool(
             name="get_crm_stats",
             func=lambda: AgentTools.get_crm_stats(),
-            description="""Get overall CRM statistics including customer counts, opportunity pipeline, 
-win rates, and sales cycle metrics. Use for dashboard or overview requests."""
+            description="""📊 GET OVERALL CRM STATISTICS - Use for high-level CRM metrics.
+
+Returns comprehensive CRM statistics:
+✓ Customer counts (total, active)
+✓ Opportunity counts (total, open)
+✓ Pipeline value (total expected revenue)
+✓ Average deal size
+✓ Win rate percentage
+✓ Average sales cycle in days
+
+Use when user asks:
+- "Show me CRM dashboard"
+- "Overall statistics"
+- "How many customers do we have?"
+- "What's our total pipeline value?"
+- "Give me an overview of the CRM"
+
+No arguments required - returns system-wide stats."""
         )
     ]
     
