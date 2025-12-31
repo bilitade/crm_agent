@@ -39,3 +39,12 @@ def get_db() -> Generator[Session, None, None]:
     finally:
         db.close()
 
+
+def get_db_sync():
+    """Synchronous database session getter for use in tools"""
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+

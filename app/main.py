@@ -3,6 +3,7 @@ FastAPI main application
 """
 from fastapi import FastAPI, Depends
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import APIKeyHeader
 from sqlalchemy.orm import Session
 import structlog
 
@@ -10,7 +11,8 @@ from app.config import get_settings
 from app.database import get_db
 from app.services.crm_service import CRMService
 from app.models.schemas import CRMStats, MessageResponse
-from app.api.endpoints import customers, opportunities, ai_query
+from app.api.v1.endpoints import contacts, opportunities, assistant
+from app.middleware.auth import APIKeyAuthMiddleware
 
 # Initialize settings
 settings = get_settings()
@@ -25,32 +27,81 @@ structlog.configure(
 
 logger = structlog.get_logger()
 
+# API Key security scheme for OpenAPI documentation
+api_key_header = APIKeyHeader(name="X-API-Key", description="API Key for authentication", auto_error=False)
+
 # Create FastAPI app
 app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
     description="""
-    🤖 **Odoo CRM AI Agent** - Intelligent CRM Data Analysis & Summarization
-    
+    🏦 **TAS Customer Profile Assistant - Cooperative Bank of Oromia**
+
+    Intelligent Target Account Selling (TAS) assistant for customer profiling, relationship management, and account acquisition strategies.
+
     ## Features
-    
-    * **Customer Management**: Get detailed customer information and statistics
-    * **Opportunity Tracking**: Access and analyze CRM opportunities
-    * **AI-Powered Summaries**: Generate intelligent insights using LLMs
-    * **Natural Language Queries**: Ask questions in plain English using LangChain SQL Agent
+
+    * **Customer Profiling**: Analyze customer demographics, behavior, and banking potential
+    * **Target Account Selling**: Identify high-value prospects and account opportunities
+    * **Relationship Management**: Track customer engagement and account utilization
+    * **AI-Powered Insights**: Generate intelligent customer insights using LLMs
+    * **Natural Language Queries**: Ask questions in plain English about customers and accounts
+    * **Conversational AI**: Chat naturally about TAS strategies and customer acquisition
     * **Structured Data Access**: Type-safe API with Pydantic models
-    
+
+    ## TAS Focus Areas
+
+    * Business account acquisition and growth
+    * Customer segmentation by industry and sector
+    * High-value target account identification
+    * Customer relationship deepening
+    * Account utilization optimization
+    * Market expansion strategies
+
     ## Authentication
-    
-    Currently running in development mode. Add authentication for production use.
-    
+
+    **API Key Required**: All endpoints require a valid API key in the request header.
+
+    **Header**: `X-API-Key: your-api-key-here`
+
+    **Configuration**: Set the `API_KEY` environment variable to your chosen API key.
+
+    **Security**: Single API key validation from environment variables.
+
     ## Rate Limiting
-    
+
     Configure rate limiting in .env file (currently disabled in dev mode)
     """,
     docs_url="/docs",
     redoc_url="/redoc"
 )
+
+# Configure security schemes for OpenAPI documentation
+from fastapi.openapi.utils import get_openapi
+from fastapi.openapi.models import SecurityScheme
+
+def custom_openapi():
+    if app.openapi_schema:
+        return app.openapi_schema
+    openapi_schema = get_openapi(
+        title=app.title,
+        version=app.version,
+        description=app.description,
+        routes=app.routes,
+    )
+    openapi_schema["components"]["securitySchemes"] = {
+        "ApiKeyAuth": {
+            "type": "apiKey",
+            "in": "header",
+            "name": "X-API-Key",
+            "description": "Enter your API key here"
+        }
+    }
+    openapi_schema["security"] = [{"ApiKeyAuth": []}]
+    app.openapi_schema = openapi_schema
+    return app.openapi_schema
+
+app.openapi = custom_openapi
 
 # Configure CORS
 app.add_middleware(
@@ -58,13 +109,16 @@ app.add_middleware(
     allow_origins=settings.ALLOWED_ORIGINS.split(","),
     allow_credentials=True,
     allow_methods=["*"],
-    allow_headers=["*"],
+    allow_headers=["*", settings.API_KEY_HEADER_NAME],
 )
 
+# Configure API Key Authentication Middleware
+app.add_middleware(APIKeyAuthMiddleware)
+
 # Include routers
-app.include_router(customers.router, prefix="/api/v1")
+app.include_router(contacts.router, prefix="/api/v1")
 app.include_router(opportunities.router, prefix="/api/v1")
-app.include_router(ai_query.router, prefix="/api/v1")  # AI Chat Assistant
+app.include_router(assistant.router, prefix="/api/v1")  # AI Assistant
 
 
 # ==================== Root Endpoints ====================

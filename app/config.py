@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     API_WORKERS: int = 4
     
     # Application
-    APP_NAME: str = "Odoo CRM AI Agent"
+    APP_NAME: str = "TAS Customer Profile Assistant - Cooperative Bank of Oromia"
     APP_VERSION: str = "1.0.0"
     DEBUG: bool = True
     LOG_LEVEL: str = "INFO"
@@ -53,10 +53,16 @@ class Settings(BaseSettings):
     # Cache
     CACHE_ENABLED: bool = True
     CACHE_TTL_SECONDS: int = 3600
-    
+
     # LangChain
     LANGCHAIN_VERBOSE: bool = False  # Disabled for clean output and speed
     LANGCHAIN_MAX_ITERATIONS: int = 3  # Reduced for faster responses
+
+    # API Key Authentication
+    API_KEY_ENABLED: bool = True
+    API_KEY_HEADER_NAME: str = "X-API-Key"
+    API_KEY: str = ""  # Single API key loaded from environment
+    API_KEY_REQUIRED_FOR_ALL_ENDPOINTS: bool = True
     
     class Config:
         env_file = ".env"

@@ -117,3 +117,4 @@ TODO.txt
 # Documentation builds
 docs/_build/
 site/
+.md

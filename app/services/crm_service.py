@@ -10,7 +10,7 @@ import structlog
 
 from app.models.odoo_models import ResPartner, CRMLead, CRMStage, CRMTeam, ResUsers
 from app.models.schemas import (
-    PartnerDetail, PartnerSummary, OpportunityDetail, 
+    PartnerDetail, PartnerDetailTAS, PartnerSummary, OpportunityDetail,
     OpportunitySummary, CRMStats
 )
 
@@ -26,39 +26,55 @@ class CRMService:
     # ==================== Customer/Partner Methods ====================
     
     def get_customer(self, partner_id: int) -> Optional[PartnerDetail]:
-        """Get detailed customer information"""
+        """Get basic customer information"""
         try:
             partner = self.db.query(ResPartner).filter(
                 ResPartner.id == partner_id
             ).first()
-            
+
             if not partner:
                 return None
-            
+
             return PartnerDetail.model_validate(partner)
-            
+
+        except Exception as e:
+            logger.error("Failed to get customer", partner_id=partner_id, error=str(e))
+            raise
+
+    def get_customer_tas(self, partner_id: int) -> Optional[PartnerDetailTAS]:
+        """Get comprehensive customer information with TAS custom fields"""
+        try:
+            partner = self.db.query(ResPartner).filter(
+                ResPartner.id == partner_id
+            ).first()
+
+            if not partner:
+                return None
+
+            return PartnerDetailTAS.model_validate(partner)
+
         except Exception as e:
             logger.error("Failed to get customer", partner_id=partner_id, error=str(e))
             raise
     
     def list_customers(
-        self, 
-        skip: int = 0, 
+        self,
+        skip: int = 0,
         limit: int = 100,
         active_only: bool = True,
         search: Optional[str] = None
     ) -> List[PartnerDetail]:
-        """List customers with optional filtering"""
+        """List customers with basic information"""
         try:
             query = self.db.query(ResPartner)
-            
+
             # Filter active
             if active_only:
                 query = query.filter(ResPartner.active == True)
-            
+
             # Filter customers (customer_rank > 0)
             query = query.filter(ResPartner.customer_rank > 0)
-            
+
             # Search by name or email
             if search:
                 query = query.filter(
@@ -67,13 +83,52 @@ class CRMService:
                         ResPartner.email.ilike(f"%{search}%")
                     )
                 )
-            
+
             partners = query.offset(skip).limit(limit).all()
-            
+
             return [PartnerDetail.model_validate(p) for p in partners]
-            
+
         except Exception as e:
             logger.error("Failed to list customers", error=str(e))
+            raise
+
+    def list_customers_tas(
+        self,
+        skip: int = 0,
+        limit: int = 100,
+        active_only: bool = True,
+        search: Optional[str] = None
+    ) -> List[PartnerDetailTAS]:
+        """List customers with TAS custom fields and enhanced search"""
+        try:
+            query = self.db.query(ResPartner)
+
+            # Filter active
+            if active_only:
+                query = query.filter(ResPartner.active == True)
+
+            # Filter customers (customer_rank > 0)
+            query = query.filter(ResPartner.customer_rank > 0)
+
+            # Enhanced search across TAS fields
+            if search:
+                search_filters = [
+                    ResPartner.name.ilike(f"%{search}%"),
+                    ResPartner.email.ilike(f"%{search}%"),
+                    ResPartner.business_trading_name.ilike(f"%{search}%"),
+                    ResPartner.employer_name.ilike(f"%{search}%"),
+                    ResPartner.sector_of_business.ilike(f"%{search}%"),
+                    ResPartner.industry_category.ilike(f"%{search}%"),
+                    ResPartner.decision_maker_name.ilike(f"%{search}%")
+                ]
+                query = query.filter(or_(*search_filters))
+
+            partners = query.offset(skip).limit(limit).all()
+
+            return [PartnerDetailTAS.model_validate(p) for p in partners]
+
+        except Exception as e:
+            logger.error("Failed to list customers TAS", error=str(e))
             raise
     
     def get_customer_summary(self, partner_id: int) -> Optional[PartnerSummary]:

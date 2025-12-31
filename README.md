@@ -1,18 +1,22 @@
-# Odoo CRM AI Agent
+# TAS Customer Profile Assistant - Cooperative Bank of Oromia
 
-A production-ready FastAPI microservice with LangChain for intelligent customer and CRM data analysis from Odoo. This service provides natural language querying capabilities, AI-powered insights, and comprehensive CRM analytics.
+A production-ready FastAPI microservice with LangChain for intelligent customer profiling and Target Account Selling (TAS) strategies. This service provides natural language querying capabilities, AI-powered customer insights, and comprehensive relationship management analytics for the Cooperative Bank of Oromia TAS team.
 
 ## 🚀 Features
 
 - **FastAPI Backend**: High-performance async API with automatic documentation
+- **API Key Authentication**: Secure access control with hashed API keys
 - **LangChain SQL Agent**: Convert natural language questions to SQL queries
 - **SQLAlchemy ORM**: Type-safe database access with Pydantic models
-- **AI-Powered Analysis**: Customer insights, opportunity summaries, and intelligent recommendations
+- **AI-Powered Customer Analysis**: Customer profiling, relationship insights, and TAS recommendations
+- **Conversational AI**: Natural language chat for TAS strategies and customer discussions
 - **RESTful API**: Well-documented endpoints with OpenAPI/Swagger
 - **Docker Ready**: Easy deployment with Docker Compose
 - **Multi-LLM Support**: OpenAI, Anthropic Claude, or Ollama
 - **Smart Caching**: Response caching for improved performance
 - **Structured Logging**: JSON-formatted logs with structlog
+- **TAS-Focused**: Optimized for Target Account Selling and customer acquisition
+- **Versioned API**: Clean API versioning with `/api/v1/` prefix
 
 ## 📋 Table of Contents
 
@@ -30,22 +34,54 @@ A production-ready FastAPI microservice with LangChain for intelligent customer 
 - [Development](#development)
 - [License](#license)
 
+## 🎯 TAS Features
+
+### Complete Field Integration
+- **142 Total Fields**: All database columns from custom contact module integrated
+- **97+ TAS Custom Fields**: Comprehensive customer intelligence including personal, business, and banking data
+- **45+ Standard Odoo Fields**: Complete res_partner table coverage
+- **112 API Fields**: Optimized schema for TAS operations
+
+### Enhanced Customer Profiling
+- **Personal Information**: Age, education, marital status, dependents, nationality, ID details
+- **Employment Details**: Job title, employer, income range, employment stability, occupational data
+- **Business Intelligence**: Registration, turnover, employees, industry, competitive advantages, business operations
+- **Banking Relationships**: Current bank usage, digital adoption, payment preferences, loan history
+- **Decision Making**: Authority levels, influence, qualification status, decision maker details
+- **Competitive Intelligence**: Competitors, challenges, opportunities, pain points, business stability
+- **Geographic Data**: GPS coordinates, regional information, address details
+- **Communication Preferences**: Language settings, contact methods, notification preferences
+
+### TAS-Specific AI Queries
+- "Show me customers with decision-making authority"
+- "Find businesses with high digital banking adoption"
+- "Which customers have competitive advantages?"
+- "Show me prospects needing immediate banking support"
+- "Find customers with existing CoopBank relationships"
+- "Analyze business stability across our customer base"
+
 ## 🏗️ Architecture
 
 ```
 ┌─────────────┐
 │   Client    │
 └──────┬──────┘
-       │ HTTP/REST
+       │ HTTP/REST + API Key
        ▼
 ┌─────────────────────────────────┐
 │     FastAPI Application         │
 │  ┌───────────────────────────┐  │
-│  │  API Endpoints            │  │
-│  │  - /customers             │  │
-│  │  - /opportunities         │  │
-│  │  - /chat (AI Assistant)   │  │
-│  │  - /query (NL to SQL)     │  │
+│  │  API Key Middleware       │  │
+│  │  - Authentication         │  │
+│  │  - Request Validation     │  │
+│  └───────────┬───────────────┘  │
+│              │                   │
+│  ┌───────────▼───────────────┐  │
+│  │  API Endpoints (v1)      │  │
+│  │  - /api/v1/auth/*        │  │
+│  │  - /api/v1/customers/*   │  │
+│  │  - /api/v1/opportunities/*│  │
+│  │  - /api/v1/assistant/*   │  │
 │  └───────────┬───────────────┘  │
 │              │                   │
 │  ┌───────────▼───────────────┐  │
@@ -78,26 +114,36 @@ tas_contact_agent/
 │   ├── main.py                    # FastAPI application entry point
 │   ├── config.py                  # Configuration management
 │   ├── database.py                # Database connection and session
+│   ├── middleware/
+│   │   ├── __init__.py
+│   │   └── auth.py                # API key authentication middleware
 │   ├── models/
 │   │   ├── __init__.py
 │   │   ├── odoo_models.py         # SQLAlchemy ORM models for Odoo tables
 │   │   └── schemas.py             # Pydantic response/request models
 │   ├── services/
 │   │   ├── __init__.py
+│   │   ├── auth_service.py        # API key management service
 │   │   ├── crm_service.py         # Business logic for CRM operations
-│   │   ├── langchain_agent.py     # LangChain SQL agent implementation
+│   │   ├── crm_agent.py           # CRM agent for intelligent queries
 │   │   └── ai_service.py          # AI summarization and insights
 │   └── api/
 │       ├── __init__.py
-│       └── endpoints/
+│       └── v1/
 │           ├── __init__.py
-│           ├── customers.py       # Customer-related endpoints
-│           ├── opportunities.py   # Opportunity/CRM endpoints
-│           └── ai_query.py        # AI chat and natural language query
+│           └── endpoints/
+│               ├── __init__.py
+│               ├── customers.py    # Customer-related endpoints
+│               ├── opportunities.py # Opportunity/CRM endpoints
+│               └── assistant.py    # AI assistant and chat endpoints
 ├── .env                           # Environment variables (create from .env.example)
 ├── .gitignore                     # Git ignore file
 ├── requirements.txt               # Python dependencies
 ├── Dockerfile                     # Docker container definition
+├── scripts/
+│   └── generate_api_key.py        # API key generator utility
+├── generate-key                   # Wrapper script for easy API key generation
+├── test_api_key.py                # API key authentication test script
 ├── docker-compose.yml             # Docker Compose configuration
 └── README.md                      # This file
 ```
@@ -130,6 +176,50 @@ source venv/bin/activate  # On Windows: venv\Scripts\activate
 pip install --upgrade pip
 pip install -r requirements.txt
 ```
+
+### 4. Generate and Configure API Key
+
+Generate a secure API key using the provided script:
+
+```bash
+# Navigate to your project directory
+cd /path/to/tas_contact_agent
+
+# Quick way: Use the wrapper script (from project root)
+./generate-key --env
+
+# Or use Python directly
+python3 scripts/generate_api_key.py --env
+
+# Other options:
+# Generate a 32-character API key (default)
+python3 scripts/generate_api_key.py
+
+# Generate a 64-character key
+python3 scripts/generate_api_key.py -l 64
+
+# Generate multiple keys
+python3 scripts/generate_api_key.py -c 3
+
+# Quiet mode (just the key for scripting)
+python3 scripts/generate_api_key.py --quiet
+
+# Get help
+python3 scripts/generate_api_key.py --help
+```
+
+Then set your API key in the environment:
+
+```bash
+export API_KEY="your-generated-api-key-here"
+```
+
+Or add it to your `.env` file:
+```bash
+API_KEY=your-generated-api-key-here
+```
+
+This will create the necessary `tas_api_keys` table for authentication.
 
 ## ⚙️ Configuration
 
@@ -184,6 +274,12 @@ RATE_LIMIT_PER_MINUTE=60
 # LangChain Settings
 LANGCHAIN_VERBOSE=False
 LANGCHAIN_MAX_ITERATIONS=3
+
+# API Key Authentication
+API_KEY_ENABLED=True
+API_KEY_HEADER_NAME=X-API-Key
+API_KEY=your-single-api-key-here  # Single API key for authentication
+API_KEY_REQUIRED_FOR_ALL_ENDPOINTS=True
 ```
 
 ### 2. Verify Database Connection
@@ -223,24 +319,56 @@ Once the service is running, access the interactive API documentation:
 - **Swagger UI** (Interactive): http://localhost:8000/docs
 - **ReDoc** (Clean Documentation): http://localhost:8000/redoc
 
+### 🔐 Using API Key in Swagger UI
+
+1. Open http://localhost:8000/docs
+2. Click the **"Authorize"** button (🔓) at the top of the page
+3. In the "Value" field, enter your API key: `your-generated-api-key-here`
+4. Click **"Authorize"**
+5. Now you can test all endpoints without manually adding the header
+
+The API key will be automatically included in all requests from the Swagger UI.
+
+### 🧪 Testing API Key Authentication
+
+Use the provided test script to verify your API key authentication:
+
+```bash
+# Run the test script (make sure server is running)
+python3 test_api_key.py
+```
+
+This will test:
+- Requests without API key (should fail)
+- Requests with wrong API key (should fail)
+- Requests with correct API key (should succeed)
+
 ## 🔌 API Endpoints
+
+### Authentication Required
+
+**All API endpoints require API key authentication:**
+
+```
+X-API-Key: your-api-key-here
+```
+
+Set the `API_KEY` environment variable to your desired API key.
 
 ### Core Endpoints
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/` | API root and welcome message |
-| GET | `/health` | Health check endpoint |
+| GET | `/` | API root and welcome message (no auth required) |
+| GET | `/health` | Health check endpoint (no auth required) |
 | GET | `/api/v1/stats` | Overall CRM statistics |
 
-### Customer Endpoints
+### Contact Endpoints
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/v1/customers` | List all customers (with pagination) |
-| GET | `/api/v1/customers/{id}` | Get customer details by ID |
-| GET | `/api/v1/customers/{id}/summary` | Get customer summary with stats |
-| POST | `/api/v1/customers/{id}/ai-summary` | Generate AI-powered customer insights |
+| GET | `/api/v1/contacts` | List contacts with essential information |
+| GET | `/api/v1/contacts/{id}/profile` | Get complete contact profile (142 fields) |
 
 ### Opportunity Endpoints
 
@@ -250,45 +378,39 @@ Once the service is running, access the interactive API documentation:
 | GET | `/api/v1/opportunities/{id}` | Get opportunity details |
 | GET | `/api/v1/opportunities/summary` | Get opportunity statistics |
 
-### AI Chat Assistant
+### AI Assistant
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| POST | `/api/v1/chat/` | Send natural language queries |
-| POST | `/api/v1/chat/pipeline-analysis` | Get comprehensive pipeline analysis |
-| POST | `/api/v1/chat/customer-insights` | Get deep customer insights |
-| GET | `/api/v1/chat/examples` | Get example questions |
-| DELETE | `/api/v1/chat/cache` | Clear server-side cache |
-
-### Natural Language Query
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/api/v1/query` | Execute natural language SQL queries |
-| GET | `/api/v1/query/schema` | Get database schema information |
+| POST | `/api/v1/assistant/` | Intelligent conversational CRM assistant |
+| GET | `/api/v1/assistant/schema` | Database schema information |
 
 ## 💡 Usage Examples
 
 ### Using cURL
 
+#### 0. Set Environment Variable
+First, set your API key in the environment:
+```bash
+export API_KEY="your-chosen-api-key-here"
+```
+
 #### 1. Get CRM Statistics
 ```bash
-curl http://localhost:8000/api/v1/stats
+curl -H "X-API-Key: your-api-key-here" \
+  http://localhost:8000/api/v1/stats
 ```
 
-#### 2. List Customers
+#### 2. Get Contact Profile (Complete Info)
 ```bash
-curl "http://localhost:8000/api/v1/customers?limit=10&active_only=true"
+curl -H "X-API-Key: your-api-key-here" \
+  http://localhost:8000/api/v1/contacts/123/profile
 ```
 
-#### 3. Get Customer Summary
+#### 4. AI Assistant Chat
 ```bash
-curl http://localhost:8000/api/v1/customers/123/summary
-```
-
-#### 4. AI Chat Query
-```bash
-curl -X POST http://localhost:8000/api/v1/chat/ \
+curl -X POST http://localhost:8000/api/v1/assistant/ \
+  -H "X-API-Key: your-api-key-here" \
   -H "Content-Type: application/json" \
   -d '{
     "message": "Show me the top 5 customers by revenue",
@@ -296,60 +418,71 @@ curl -X POST http://localhost:8000/api/v1/chat/ \
   }'
 ```
 
-#### 5. Natural Language to SQL
+#### 5. Get Database Schema
 ```bash
-curl -X POST http://localhost:8000/api/v1/query \
-  -H "Content-Type: application/json" \
-  -d '{
-    "query": "Find customers in California with opportunities over $50,000"
-  }'
+curl -H "X-API-Key: your-api-key-here" \
+  http://localhost:8000/api/v1/assistant/schema
 ```
 
 ### Using Python
 
 ```python
 import requests
+import os
 
 BASE_URL = "http://localhost:8000/api/v1"
+API_KEY = os.getenv("API_KEY", "your-api-key-here")  # Set in environment
+HEADERS = {"X-API-Key": API_KEY}
 
-# Get CRM statistics
-response = requests.get(f"{BASE_URL}/stats")
+# Get TAS statistics
+response = requests.get(f"{BASE_URL}/stats", headers=HEADERS)
 print(response.json())
 
-# Chat with AI assistant
+# Chat with TAS assistant
 chat_response = requests.post(
-    f"{BASE_URL}/chat/",
+    f"{BASE_URL}/assistant/",
+    headers=HEADERS,
     json={
-        "message": "How many active customers do I have?",
+        "message": "Show me high-potential business customers in manufacturing",
         "context": []
     }
 )
 print(chat_response.json()["answer"])
 
-# Get customer insights
-insights = requests.post(
-    f"{BASE_URL}/customers/123/ai-summary",
-    json={
-        "partner_id": 123,
-        "include_opportunities": True,
-        "style": "professional"
-    }
+# Get contact profile (complete information)
+profile = requests.get(
+    f"{BASE_URL}/contacts/123/profile",
+    headers=HEADERS
 )
-print(insights.json())
+print("Contact Profile:", profile.json())
 ```
 
-### Example AI Questions
+### Conversational AI & TAS Questions
 
-The AI assistant can answer questions like:
+The assistant supports natural conversation and can answer TAS-focused questions:
 
-- "How many active customers do I have?"
-- "Show me the top 10 customers by revenue"
-- "What's my total pipeline value?"
-- "List opportunities expected to close this month"
-- "Which customers haven't had activity in 60 days?"
-- "What's my win rate by sales team?"
-- "Show me high-probability deals in negotiation stage"
-- "Calculate my weighted pipeline value"
+#### Conversational Examples
+- **"Hi"** → "Hello! I'm your TAS assistant for Cooperative Bank of Oromia..."
+- **"How are you?"** → Friendly response with TAS context
+- **"What can you do?"** → Detailed explanation of TAS capabilities
+- **"Help"** → Comprehensive help with TAS strategies
+
+#### TAS Customer Questions
+- "Show me business customers in Addis Ababa"
+- "Which manufacturing companies have low account utilization?"
+- "Find high-potential customers in agriculture sector"
+- "What are our top target accounts this quarter?"
+- "Show me customer acquisition trends by region"
+- "Which customers haven't engaged with us recently?"
+- "List customers with high savings potential"
+- "Find customers with decision-making authority"
+- "Show me customers using digital banking actively"
+- "Which businesses have competitive advantages?"
+- "Find customers needing immediate banking support"
+- "Show me customers with existing CoopBank relationships"
+- "List customers by business stability rating"
+- "Show me customer segmentation by industry"
+- "Find customers with cross-selling opportunities"
 
 ## 🐳 Docker Deployment
 
@@ -418,6 +551,15 @@ docker run -d \
 | `RATE_LIMIT_ENABLED` | Enable rate limiting | `False` |
 | `RATE_LIMIT_PER_MINUTE` | Requests per minute | `60` |
 
+### API Key Authentication
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `API_KEY_ENABLED` | Enable API key authentication | `True` |
+| `API_KEY` | Single API key for authentication | - |
+| `API_KEY_HEADER_NAME` | Header name for API key | `X-API-Key` |
+| `API_KEY_REQUIRED_FOR_ALL_ENDPOINTS` | Require API key for all endpoints | `True` |
+
 ## 🔒 Security
 
 ### Production Deployment Checklist
@@ -425,22 +567,25 @@ docker run -d \
 - [ ] Change `SECRET_KEY` to a strong random value
 - [ ] Set `DEBUG=False` in production
 - [ ] Enable rate limiting with `RATE_LIMIT_ENABLED=True`
-- [ ] Implement authentication (JWT or API keys)
+- [ ] ✅ **API Key Authentication**: Configure API keys for all users
 - [ ] Use HTTPS/TLS for all connections
 - [ ] Restrict `ALLOWED_ORIGINS` to trusted domains
 - [ ] Review and restrict database user permissions
 - [ ] Enable firewall rules for database access
 - [ ] Keep dependencies updated regularly
 - [ ] Implement logging and monitoring
+- [ ] Regularly rotate and audit API keys
 
 ### Security Features
 
+- **API Key Authentication**: Secure hashed API keys with usage tracking
 - **SQL Injection Prevention**: SQLAlchemy ORM with parameterized queries
 - **Query Validation**: LangChain agent validates SQL before execution
 - **Environment-based Configuration**: Sensitive data in `.env` file
 - **CORS Protection**: Configurable allowed origins
-- **Rate Limiting**: Optional request throttling
+- **Rate Limiting**: Optional request throttling per API key
 - **Input Validation**: Pydantic models for request validation
+- **Request Auditing**: API key usage statistics and logging
 
 ## 👨‍💻 Development
 
@@ -578,7 +723,7 @@ For issues and questions:
 
 ## 🚀 Future Enhancements
 
-- [ ] Add authentication and authorization
+- [ ] ✅ **API Key Authentication**: Implemented with usage tracking
 - [ ] Implement WebSocket for real-time updates
 - [ ] Add more AI-powered analytics
 - [ ] Support for multiple Odoo instances
@@ -586,6 +731,8 @@ For issues and questions:
 - [ ] Metrics and monitoring dashboard
 - [ ] Export capabilities (PDF, Excel)
 - [ ] Email notifications for insights
+- [ ] Role-based access control (RBAC)
+- [ ] API key scopes and permissions
 
 ---
 

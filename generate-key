@@ -1,0 +1,6 @@
+#!/bin/bash
+# Simple wrapper script to generate API keys from anywhere in the project
+# Usage: ./generate-key [options]
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+python3 "$SCRIPT_DIR/scripts/generate_api_key.py" "$@"
