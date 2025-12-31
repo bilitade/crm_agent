@@ -278,13 +278,80 @@ class CRMService:
             logger.error("Failed to list opportunities", error=str(e))
             raise
     
-    def get_opportunity_summary(self, partner_id: Optional[int] = None) -> OpportunitySummary:
+    def list_lost_opportunities(
+        self,
+        partner_id: Optional[int] = None,
+        skip: int = 0,
+        limit: int = 100
+    ) -> List[OpportunityDetail]:
+        """List lost opportunities (inactive with lost reason)"""
+        try:
+            query = self.db.query(CRMLead).filter(
+                CRMLead.type == 'opportunity',
+                CRMLead.active == False,
+                CRMLead.lost_reason_id != None
+            )
+            
+            if partner_id:
+                query = query.filter(CRMLead.partner_id == partner_id)
+            
+            opportunities = query.order_by(desc(CRMLead.write_date)).offset(skip).limit(limit).all()
+            
+            return [self.get_opportunity(opp.id) for opp in opportunities]
+            
+        except Exception as e:
+            logger.error("Failed to list lost opportunities", error=str(e))
+            raise
+    
+    def list_opportunities_by_stage(
+        self,
+        stage_name: str,
+        partner_id: Optional[int] = None,
+        active_only: bool = True,
+        skip: int = 0,
+        limit: int = 100
+    ) -> List[OpportunityDetail]:
+        """List opportunities filtered by stage name"""
+        try:
+            # Join with CRMStage to filter by stage name
+            query = self.db.query(CRMLead).join(
+                CRMStage, CRMLead.stage_id == CRMStage.id
+            ).filter(
+                CRMLead.type == 'opportunity'
+            )
+            
+            if partner_id:
+                query = query.filter(CRMLead.partner_id == partner_id)
+            
+            if active_only:
+                query = query.filter(CRMLead.active == True)
+            
+            # Filter by stage name (case-insensitive, partial match)
+            # Handles JSON field names in stage table
+            from sqlalchemy import cast, String
+            query = query.filter(
+                cast(CRMStage.name, String).ilike(f"%{stage_name}%")
+            )
+            
+            opportunities = query.order_by(desc(CRMLead.write_date)).offset(skip).limit(limit).all()
+            
+            return [self.get_opportunity(opp.id) for opp in opportunities]
+            
+        except Exception as e:
+            logger.error("Failed to list opportunities by stage", error=str(e), stage=stage_name)
+            raise
+    
+    def get_opportunity_summary(self, partner_id: Optional[int] = None, active_only: bool = True) -> OpportunitySummary:
         """Get aggregated opportunity statistics"""
         try:
             query = self.db.query(CRMLead).filter(CRMLead.type == 'opportunity')
             
             if partner_id:
                 query = query.filter(CRMLead.partner_id == partner_id)
+            
+            # Filter for active opportunities only (matching UI behavior)
+            if active_only:
+                query = query.filter(CRMLead.active == True)
             
             opportunities = query.all()
             
